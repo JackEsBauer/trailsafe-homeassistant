@@ -32,6 +32,14 @@
     "paid_plan_required": {
       "title": "PaceGuard: paid plan required",
       "description": "{title} stopped updating because the PaceGuard account that owns its API key is no longer on a paid plan (Single, Family or Family Plus). Renew the plan in the PaceGuard dashboard; the trackers resume on their own, no change in Home Assistant needed."
+    },
+    "insecure_url": {
+      "title": "PaceGuard: unencrypted server URL",
+      "description": "{title} talks to PaceGuard over plain http://, so its API key travels unencrypted. Remove the integration and add it again with an https:// server URL (https://paceguard.io)."
+    },
+    "outdated_aiohttp": {
+      "title": "PaceGuard: update Home Assistant",
+      "description": "This Home Assistant ships aiohttp {version}, which has known security vulnerabilities. PaceGuard uses it for every request. Update Home Assistant to 2026.10 or newer."
     }
   },
   "entity": {

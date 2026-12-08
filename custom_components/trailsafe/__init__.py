@@ -7,10 +7,20 @@ from datetime import timedelta
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+import aiohttp
+
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from .avatar import TrailsafeAvatarView
-from .const import CONF_SERVER_URL, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .config_flow import _url_ok
+from .const import (
+    CONF_SERVER_URL,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    ISSUE_INSECURE_URL,
+    ISSUE_OLD_AIOHTTP,
+    SAFE_AIOHTTP,
+)
 from .coordinator import TrailsafeCoordinator
 
 PLATFORMS = [Platform.DEVICE_TRACKER, Platform.SENSOR]
@@ -54,8 +64,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: TrailsafeConfigEntry) ->
         hass.http.register_view(TrailsafeAvatarView(hass))
         hass.data[f"{DOMAIN}_avatar_view"] = True
 
+    _check_security(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+def _aiohttp_version() -> tuple[int, ...]:
+    try:
+        return tuple(int(p) for p in aiohttp.__version__.split(".")[:3])
+    except ValueError:  # a pre-release tag: don't nag
+        return SAFE_AIOHTTP
+
+
+def _check_security(hass: HomeAssistant, entry: TrailsafeConfigEntry) -> None:
+    """Repairs for what the plugin can't fix itself: an entry made before
+    1.4.0 with a plain-http public URL, and a Home Assistant whose bundled
+    aiohttp has known vulnerabilities."""
+    issue_id = f"{ISSUE_INSECURE_URL}_{entry.entry_id}"
+    if _url_ok(entry.data[CONF_SERVER_URL]):
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    else:
+        ir.async_create_issue(
+            hass, DOMAIN, issue_id, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_INSECURE_URL, translation_placeholders={"title": entry.title},
+        )
+    if _aiohttp_version() < SAFE_AIOHTTP:
+        ir.async_create_issue(
+            hass, DOMAIN, ISSUE_OLD_AIOHTTP, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_OLD_AIOHTTP, translation_placeholders={"version": aiohttp.__version__},
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_OLD_AIOHTTP)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TrailsafeConfigEntry) -> bool:

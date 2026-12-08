@@ -288,6 +288,7 @@ automation:
   - Server replies are size-capped and type-checked. A bad arrival-check feed never stops the trackers.
   - Avatars are served only as PNG, JPEG, WebP or GIF, with `nosniff`.
   - The manifest no longer lists `aiohttp`, which Home Assistant ships itself.
+  - Repairs warns when an existing entry still uses a plain `http://` public URL, or when Home Assistant is older than 2026.10 (its bundled aiohttp has known vulnerabilities).
 - **1.3.0**: member avatars are back as entity pictures and map markers.
   Home Assistant fetches them from PaceGuard with the API key (it never
   reaches the browser) and serves them on a signed path behind its own auth.
