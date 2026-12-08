@@ -20,7 +20,8 @@
     "error": {
       "cannot_connect": "Cannot connect to the PaceGuard server.",
       "invalid_auth": "Invalid API key. Generate one in the PaceGuard dashboard.",
-      "paid_plan_required": "API keys require a paid PaceGuard plan (Single, Family or Family Plus)."
+      "paid_plan_required": "API keys require a paid PaceGuard plan (Single, Family or Family Plus).",
+      "insecure_url": "Use an https:// server URL. Plain http:// is only allowed for a server on this machine or your local network, because the API key would otherwise travel unencrypted."
     },
     "abort": {
       "already_configured": "This API key is already configured.",
@@ -31,6 +32,41 @@
     "paid_plan_required": {
       "title": "PaceGuard: paid plan required",
       "description": "{title} stopped updating because the PaceGuard account that owns its API key is no longer on a paid plan (Single, Family or Family Plus). Renew the plan in the PaceGuard dashboard; the trackers resume on their own, no change in Home Assistant needed."
+    },
+    "insecure_url": {
+      "title": "PaceGuard: unencrypted server URL",
+      "description": "{title} talks to PaceGuard over plain http://, so its API key travels unencrypted. Remove the integration and add it again with an https:// server URL (https://paceguard.io)."
+    },
+    "outdated_aiohttp": {
+      "title": "PaceGuard: update Home Assistant",
+      "description": "This Home Assistant ships aiohttp {version}, which has known security vulnerabilities. PaceGuard uses it for every request. Update Home Assistant to 2026.10 or newer."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "arrival_check": {
+        "name": "Arrival check",
+        "state": {
+          "none": "None",
+          "active": "On the way",
+          "overdue_self": "Late, being asked",
+          "overdue_family": "Late, family told"
+        },
+        "state_attributes": {
+          "destination": {
+            "name": "Destination"
+          },
+          "due_at": {
+            "name": "Due"
+          },
+          "alert_at": {
+            "name": "Alert at"
+          }
+        }
+      },
+      "arrival_due": {
+        "name": "Arrival due"
+      }
     }
   }
 }

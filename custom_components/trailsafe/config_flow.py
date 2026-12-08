@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import ipaddress
+import json
+import re
 from typing import Any
+from urllib.parse import urlparse
 
 import aiohttp
 import voluptuous as vol
@@ -12,7 +16,8 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import CONF_API_KEY, CONF_SERVER_URL, DOMAIN
+from .const import CONF_API_KEY, CONF_SERVER_URL, DOMAIN, MAX_JSON_BYTES
+from .coordinator import read_capped
 
 DATA_SCHEMA = vol.Schema({
     vol.Required(CONF_SERVER_URL, default="https://paceguard.io"): str,
@@ -20,6 +25,26 @@ DATA_SCHEMA = vol.Schema({
 })
 
 REAUTH_SCHEMA = vol.Schema({vol.Required(CONF_API_KEY): str})
+
+
+def _url_ok(url: str) -> bool:
+    """https, or plain http only to this machine / the local network (the
+    API key would otherwise cross the internet in cleartext)."""
+    u = urlparse(url)
+    if not u.hostname:
+        return False
+    if u.scheme == "https":
+        return True
+    if u.scheme != "http":
+        return False
+    host = u.hostname
+    if host in ("localhost", "host.docker.internal") or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback
 
 
 async def _probe(hass: HomeAssistant, server_url: str, api_key: str) -> tuple[str | None, dict]:
@@ -37,8 +62,9 @@ async def _probe(hass: HomeAssistant, server_url: str, api_key: str) -> tuple[st
                 return "paid_plan_required", {}
             if resp.status != 200:
                 return "cannot_connect", {}
-            return None, await resp.json()
-    except (aiohttp.ClientError, TimeoutError):
+            data = json.loads(await read_capped(resp, MAX_JSON_BYTES))
+            return (None, data) if isinstance(data, dict) else ("cannot_connect", {})
+    except (aiohttp.ClientError, TimeoutError, ValueError):
         return "cannot_connect", {}
 
 
@@ -55,12 +81,16 @@ class TrailsafeConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             server_url = user_input[CONF_SERVER_URL].rstrip("/")
             api_key = user_input[CONF_API_KEY].strip()
-            error, data = await _probe(self.hass, server_url, api_key)
+            error, data = (
+                await _probe(self.hass, server_url, api_key) if _url_ok(server_url) else ("insecure_url", {})
+            )
             if error:
                 errors["base"] = error
             else:
-                plan = data.get("plan", "unknown")
-                count = len(data.get("positions", []))
+                # Server text ends up in the title and a repair issue: plain words only.
+                plan = re.sub(r"[^\w -]", "", str(data.get("plan") or ""))[:32] or "unknown"
+                positions = data.get("positions")
+                count = len(positions) if isinstance(positions, list) else 0
 
                 # Unchanged since v1.0: existing entries are keyed on it.
                 await self.async_set_unique_id(api_key[:16])

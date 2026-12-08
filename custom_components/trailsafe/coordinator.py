@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
 import logging
-from typing import TYPE_CHECKING
+import re
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
@@ -14,12 +16,41 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_API_KEY, CONF_SERVER_URL, DOMAIN, ISSUE_PAID_PLAN
+from .const import (
+    ARRIVAL_STATES,
+    CONF_API_KEY,
+    CONF_SERVER_URL,
+    DOMAIN,
+    EVENT_ARRIVAL_CHECK,
+    ISSUE_PAID_PLAN,
+    MAX_ARRIVAL_CHECKS,
+    MAX_JSON_BYTES,
+    MAX_TEXT,
+)
 
 if TYPE_CHECKING:
     from . import TrailsafeConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# A user_sub as the backend issues them (Google digits, Apple dotted ids,
+# uuids): anything else from the server is dropped, not turned into ids.
+_SUB_RE = re.compile(r"[A-Za-z0-9_.:@-]{1,128}")
+
+
+async def read_capped(resp: aiohttp.ClientResponse, limit: int) -> bytes:
+    """The response body, or ValueError when it is larger than limit."""
+    buf = bytearray()
+    async for chunk in resp.content.iter_chunked(65536):
+        buf += chunk
+        if len(buf) > limit:
+            raise ValueError("response too large")
+    return bytes(buf)
+
+
+def clip(value: Any) -> str | None:
+    """A server string, bounded; None for anything that isn't a string."""
+    return value[:MAX_TEXT] if isinstance(value, str) else None
 
 
 class TrailsafeCoordinator(DataUpdateCoordinator[dict[str, dict]]):
@@ -51,6 +82,11 @@ class TrailsafeCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         self.server_url = entry.data[CONF_SERVER_URL].rstrip("/")
         self._api_key = entry.data[CONF_API_KEY]
         self.session = async_get_clientsession(hass)
+        # Open arrival checks ("I'll be there by …") by member user_sub, read
+        # alongside the positions. Empty when the server has no such feed.
+        self.arrival_checks: dict[str, dict] = {}
+        self._arrival_states: dict[str, str] | None = None
+        self._arrival_feed_seen = False
 
     async def _async_update_data(self) -> dict[str, dict]:
         url = f"{self.server_url}/api/integration/positions"
@@ -84,9 +120,13 @@ class TrailsafeCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                     raise UpdateFailed("The PaceGuard plan no longer includes API access")
                 if resp.status != 200:
                     raise UpdateFailed(f"PaceGuard server returned {resp.status}")
-                data = await resp.json()
+                data = json.loads(await read_capped(resp, MAX_JSON_BYTES))
         except (aiohttp.ClientError, TimeoutError) as err:
             raise UpdateFailed(f"Connection error: {err}") from err
+        except ValueError as err:
+            raise UpdateFailed(f"Unreadable reply from PaceGuard: {err}") from err
+        if not isinstance(data, dict):
+            raise UpdateFailed("Unexpected reply from PaceGuard")
 
         ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
@@ -121,4 +161,105 @@ class TrailsafeCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 "sos": p.get("sos", False),
                 "avatar_url": p.get("avatar_url"),
             }
+        await self._async_update_arrival_checks(headers)
         return positions
+
+    async def _async_update_arrival_checks(self, headers: dict[str, str]) -> None:
+        """Read the open arrival checks; never fails the position update.
+
+        A server without the feed (404, or 403 without the plan) simply has
+        no checks. Once the feed has answered, a 404/403 (a rolling deploy
+        hitting an older node) or any other failure keeps the last known
+        checks, so automations never see a check "end" that didn't.
+        """
+        url = f"{self.server_url}/api/integration/arrival-checks"
+        try:
+            async with self.session.get(
+                url, headers=headers, timeout=aiohttp.ClientTimeout(total=15)
+            ) as resp:
+                if resp.status in (403, 404) and not self._arrival_feed_seen:
+                    checks: dict[str, dict] = {}
+                elif resp.status != 200:
+                    _LOGGER.debug("Arrival checks: server returned %s", resp.status)
+                    return
+                else:
+                    checks = _parse_checks(json.loads(await read_capped(resp, MAX_JSON_BYTES)))
+                    self._arrival_feed_seen = True
+            previous = self.arrival_checks
+            self._fire_arrival_events(previous, checks)
+            self.arrival_checks = checks
+        except Exception as err:  # noqa: BLE001 - a bad feed must never stop the trackers
+            _LOGGER.debug("Arrival checks: %s", err)
+
+    def _fire_arrival_events(self, previous: dict[str, dict], checks: dict[str, dict]) -> None:
+        """Fire trailsafe_arrival_check on every state change, for automations.
+
+        The first read after start-up only records the states: a restart of
+        Home Assistant must not replay "overdue" for a check that was already
+        late.
+        """
+        states = {sub: c["state"] for sub, c in checks.items()}
+        if self._arrival_states is None:
+            self._arrival_states = states
+            return
+        for sub in set(states) | set(self._arrival_states):
+            old = self._arrival_states.get(sub, "none")
+            new = states.get(sub, "none")
+            if old == new:
+                continue
+            check = checks.get(sub) or previous.get(sub) or {}
+            dest = check.get("destination") or {}
+            self.hass.bus.async_fire(
+                EVENT_ARRIVAL_CHECK,
+                {
+                    "member_sub": sub,
+                    "name": check.get("name"),
+                    "state": new,
+                    "previous_state": old,
+                    "check_id": check.get("id"),
+                    "destination": dest.get("label"),
+                    "due_at": check.get("due_at"),
+                    "alert_at": check.get("alert_at"),
+                },
+            )
+        self._arrival_states = states
+
+
+def _num(value: Any) -> int | float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _parse_checks(body: Any) -> dict[str, dict]:
+    """The feed's checks by member, with every field type-checked and bounded.
+
+    Unknown states read as "none"; malformed entries are dropped.
+    """
+    if not isinstance(body, dict) or not isinstance(body.get("arrival_checks"), list):
+        raise ValueError("unexpected arrival checks reply")
+    out: dict[str, dict] = {}
+    for c in body["arrival_checks"][:MAX_ARRIVAL_CHECKS]:
+        if not isinstance(c, dict):
+            continue
+        sub = c.get("member_sub")
+        if not isinstance(sub, str) or not _SUB_RE.fullmatch(sub):
+            continue
+        state = c.get("state")
+        dest = c.get("destination") if isinstance(c.get("destination"), dict) else {}
+        out[sub] = {
+            "id": clip(c.get("id")),
+            "name": clip(c.get("name")),
+            "state": state if state in ARRIVAL_STATES else "none",
+            "due_at": _num(c.get("due_at")),
+            "alert_at": _num(c.get("alert_at")),
+            "started_at": _num(c.get("started_at")),
+            "margin_min": _num(c.get("margin_min")),
+            "destination": {
+                "kind": clip(dest.get("kind")),
+                "label": clip(dest.get("label")),
+                "zone_id": clip(dest.get("zone_id")),
+                "lat": _num(dest.get("lat")),
+                "lng": _num(dest.get("lng")),
+                "radius_m": _num(dest.get("radius_m")),
+            },
+        }
+    return out
