@@ -32,5 +32,32 @@
       "title": "PaceGuard: paid plan required",
       "description": "{title} stopped updating because the PaceGuard account that owns its API key is no longer on a paid plan (Single, Family or Family Plus). Renew the plan in the PaceGuard dashboard; the trackers resume on their own, no change in Home Assistant needed."
     }
+  },
+  "entity": {
+    "sensor": {
+      "arrival_check": {
+        "name": "Arrival check",
+        "state": {
+          "none": "None",
+          "active": "On the way",
+          "overdue_self": "Late, being asked",
+          "overdue_family": "Late, family told"
+        },
+        "state_attributes": {
+          "destination": {
+            "name": "Destination"
+          },
+          "due_at": {
+            "name": "Due"
+          },
+          "alert_at": {
+            "name": "Alert at"
+          }
+        }
+      },
+      "arrival_due": {
+        "name": "Arrival due"
+      }
+    }
   }
 }

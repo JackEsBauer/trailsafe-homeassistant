@@ -4,3 +4,7 @@ CONF_SERVER_URL = "server_url"
 CONF_API_KEY = "api_key"
 # Repair issue raised while the key owner's plan doesn't include the API.
 ISSUE_PAID_PLAN = "paid_plan_required"
+# Fired on every arrival-check state change (none / active / overdue_self /
+# overdue_family), for automations.
+EVENT_ARRIVAL_CHECK = f"{DOMAIN}_arrival_check"
+ARRIVAL_STATES = ["none", "active", "overdue_self", "overdue_family"]

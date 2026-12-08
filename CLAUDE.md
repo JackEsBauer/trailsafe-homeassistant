@@ -37,6 +37,14 @@ accuracy, recorded_at (ms), online, sos, avatar_url`.
   the key: `entity_picture` is a signed HA path to `avatar.py`'s view,
   which fetches the image server-side. Keep it that way.
 
+### Arrival checks (v1.4.0)
+`GET {server}/api/integration/arrival-checks`, same key and header, read only.
+It answers `{"arrival_checks": [...], "now": <unix s>}`, one entry per member who has a check running.
+Fields: `id, member_sub, name, state (active|overdue_self|overdue_family), due_at, alert_at, margin_min, started_at` (unix s), and `destination {kind, label, zone_id?, lat?, lng?, radius_m?}`.
+- 404 (an older server) or 403: no checks. Any other failure keeps the last known checks. It must never fail the position update.
+- Sensors use the unique ids `trailsafe_arrival_<sub>` and `trailsafe_arrival_due_<sub>` and sit on the member's device (`(DOMAIN, user_sub)`).
+- The event `trailsafe_arrival_check` fires on every state change, but not on the first poll after start-up.
+
 ## Rules
 - **Never change `unique_id`s** (`trailsafe_<device_id or user_sub>`) or the
   config-entry unique id (`api_key[:16]`): existing installs would lose their

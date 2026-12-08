@@ -13,7 +13,7 @@ from .avatar import TrailsafeAvatarView
 from .const import CONF_SERVER_URL, DEFAULT_SCAN_INTERVAL, DOMAIN
 from .coordinator import TrailsafeCoordinator
 
-PLATFORMS = [Platform.DEVICE_TRACKER]
+PLATFORMS = [Platform.DEVICE_TRACKER, Platform.SENSOR]
 
 # The service is PaceGuard now; these older hostnames reach the same backend
 # (same accounts and API keys), so existing entries are moved over.

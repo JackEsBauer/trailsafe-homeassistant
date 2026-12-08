@@ -14,7 +14,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_API_KEY, CONF_SERVER_URL, DOMAIN, ISSUE_PAID_PLAN
+from .const import CONF_API_KEY, CONF_SERVER_URL, DOMAIN, EVENT_ARRIVAL_CHECK, ISSUE_PAID_PLAN
 
 if TYPE_CHECKING:
     from . import TrailsafeConfigEntry
@@ -51,6 +51,10 @@ class TrailsafeCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         self.server_url = entry.data[CONF_SERVER_URL].rstrip("/")
         self._api_key = entry.data[CONF_API_KEY]
         self.session = async_get_clientsession(hass)
+        # Open arrival checks ("I'll be there by …") by member user_sub, read
+        # alongside the positions. Empty when the server has no such feed.
+        self.arrival_checks: dict[str, dict] = {}
+        self._arrival_states: dict[str, str] | None = None
 
     async def _async_update_data(self) -> dict[str, dict]:
         url = f"{self.server_url}/api/integration/positions"
@@ -121,4 +125,69 @@ class TrailsafeCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 "sos": p.get("sos", False),
                 "avatar_url": p.get("avatar_url"),
             }
+        await self._async_update_arrival_checks(headers)
         return positions
+
+    async def _async_update_arrival_checks(self, headers: dict[str, str]) -> None:
+        """Read the open arrival checks; never fails the position update.
+
+        Older servers don't have the feed (404): no checks, no sensors
+        change. On any other error the last known checks are kept.
+        """
+        url = f"{self.server_url}/api/integration/arrival-checks"
+        try:
+            async with self.session.get(
+                url, headers=headers, timeout=aiohttp.ClientTimeout(total=15)
+            ) as resp:
+                if resp.status in (403, 404):
+                    checks: dict[str, dict] = {}
+                elif resp.status != 200:
+                    _LOGGER.debug("Arrival checks: server returned %s", resp.status)
+                    return
+                else:
+                    body = await resp.json()
+                    checks = {
+                        c["member_sub"]: c
+                        for c in body.get("arrival_checks", [])
+                        if isinstance(c, dict) and c.get("member_sub")
+                    }
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            _LOGGER.debug("Arrival checks: %s", err)
+            return
+
+        previous = self.arrival_checks
+        self.arrival_checks = checks
+        self._fire_arrival_events(previous, checks)
+
+    def _fire_arrival_events(self, previous: dict[str, dict], checks: dict[str, dict]) -> None:
+        """Fire trailsafe_arrival_check on every state change, for automations.
+
+        The first read after start-up only records the states: a restart of
+        Home Assistant must not replay "overdue" for a check that was already
+        late.
+        """
+        states = {sub: c.get("state", "none") for sub, c in checks.items()}
+        if self._arrival_states is None:
+            self._arrival_states = states
+            return
+        for sub in set(states) | set(self._arrival_states):
+            old = self._arrival_states.get(sub, "none")
+            new = states.get(sub, "none")
+            if old == new:
+                continue
+            check = checks.get(sub) or previous.get(sub) or {}
+            dest = check.get("destination") or {}
+            self.hass.bus.async_fire(
+                EVENT_ARRIVAL_CHECK,
+                {
+                    "member_sub": sub,
+                    "name": check.get("name"),
+                    "state": new,
+                    "previous_state": old,
+                    "check_id": check.get("id"),
+                    "destination": dest.get("label"),
+                    "due_at": check.get("due_at"),
+                    "alert_at": check.get("alert_at"),
+                },
+            )
+        self._arrival_states = states

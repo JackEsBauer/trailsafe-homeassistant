@@ -35,6 +35,7 @@ coordinates, accuracy, online state, and SOS alerts.
 - 30-second polling interval
 - Config flow UI (no YAML needed)
 
+
 ## Requirements
 
 | Requirement      | Value                                    |
@@ -146,6 +147,29 @@ Each entity exposes:
 > re-add the integration; update any dashboards or automations that
 > referenced the old IDs.
 
+## Arrival checks
+
+When someone in your family says "I'll be there by …" in PaceGuard, every member gets two sensors:
+
+- **Arrival check**: `none`, `active` (on the way), `overdue_self` (late, PaceGuard is asking them) or `overdue_family` (late, the family was told). Attributes: `destination`, `due_at`, `alert_at`, `margin_min` and, for a place, `latitude`, `longitude` and `radius_m`.
+- **Arrival due**: the time they said they'd be there. Dashboards show it as "in 42 minutes".
+
+On every change Home Assistant fires the event `trailsafe_arrival_check`, with `member_sub`, `name`, `state`, `previous_state`, `destination`, `due_at` and `alert_at`. Example:
+
+```yaml
+automation:
+  - alias: Porch light when someone is late
+    triggers:
+      - trigger: event
+        event_type: trailsafe_arrival_check
+        event_data: {state: overdue_family}
+    actions:
+      - action: light.turn_on
+        target: {entity_id: light.porch}
+```
+
+The integration only reads arrival checks. It can't start, change or end one: that stays with the person in the PaceGuard app.
+
 ## Showing trackers on the map
 
 Because every entity is a `device_tracker` with `source_type: gps` and
@@ -256,6 +280,9 @@ automation:
 
 ## Changelog
 
+- **1.4.0**: arrival checks: an Arrival check and an Arrival due sensor per
+  member, plus the `trailsafe_arrival_check` event for automations. Needs a
+  server with arrival checks; older servers simply show none.
 - **1.3.0**: member avatars are back as entity pictures and map markers.
   Home Assistant fetches them from PaceGuard with the API key (it never
   reaches the browser) and serves them on a signed path behind its own auth.
