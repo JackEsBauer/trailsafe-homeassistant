@@ -13,6 +13,7 @@ Read only: an API key can't start, change or end a check.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import math
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
@@ -27,12 +28,14 @@ from .coordinator import TrailsafeCoordinator
 
 
 def _members(coordinator: TrailsafeCoordinator) -> dict[str, str]:
-    """user_sub → display name, for everyone in the feed or with a check."""
+    """user_sub → display name, for the members in the positions feed.
+
+    Only those: a sub that shows up in arrival checks alone never creates
+    devices or entities (the server can't grow the registry that way).
+    """
     out: dict[str, str] = {}
     for d in (coordinator.data or {}).values():
         out.setdefault(d["user_sub"], d.get("display_name") or d["user_sub"])
-    for sub, c in coordinator.arrival_checks.items():
-        out.setdefault(sub, c.get("name") or sub)
     return out
 
 
@@ -115,9 +118,11 @@ class ArrivalStateSensor(_ArrivalBase):
             "started_at": _ts(c.get("started_at")),
         }
         if dest.get("lat") is not None and dest.get("lng") is not None:
-            attrs["latitude"] = dest["lat"]
-            attrs["longitude"] = dest["lng"]
-            attrs["radius_m"] = dest.get("radius_m")
+            # Not "latitude"/"longitude": Home Assistant would read those as
+            # where the member IS, and they are where the member is going.
+            attrs["destination_latitude"] = dest["lat"]
+            attrs["destination_longitude"] = dest["lng"]
+            attrs["destination_radius_m"] = dest.get("radius_m")
         return attrs
 
 
@@ -137,6 +142,9 @@ class ArrivalDueSensor(_ArrivalBase):
 
 
 def _ts(unix: Any) -> datetime | None:
-    if not isinstance(unix, (int, float)) or unix <= 0:
+    if not isinstance(unix, (int, float)) or isinstance(unix, bool) or not math.isfinite(unix) or unix <= 0:
         return None
-    return datetime.fromtimestamp(unix, UTC)
+    try:
+        return datetime.fromtimestamp(unix, UTC)
+    except (OverflowError, OSError, ValueError):  # e.g. milliseconds by mistake
+        return None

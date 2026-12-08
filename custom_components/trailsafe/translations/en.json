@@ -20,7 +20,8 @@
     "error": {
       "cannot_connect": "Cannot connect to the PaceGuard server.",
       "invalid_auth": "Invalid API key. Generate one in the PaceGuard dashboard.",
-      "paid_plan_required": "API keys require a paid PaceGuard plan (Single, Family or Family Plus)."
+      "paid_plan_required": "API keys require a paid PaceGuard plan (Single, Family or Family Plus).",
+      "insecure_url": "Use an https:// server URL. Plain http:// is only allowed for a server on this machine or your local network, because the API key would otherwise travel unencrypted."
     },
     "abort": {
       "already_configured": "This API key is already configured.",

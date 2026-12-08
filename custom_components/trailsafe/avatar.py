@@ -18,13 +18,17 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_API_KEY, DOMAIN
+from .const import CONF_API_KEY, DOMAIN, MAX_AVATAR_BYTES
+from .coordinator import read_capped
 
 _LOGGER = logging.getLogger(__name__)
 
 AVATAR_PATH = "/api/trailsafe/avatar/{entry_id}/{user_sub}"
 # Avatars change rarely; keep each one this long before asking PaceGuard again.
 AVATAR_CACHE_SECONDS = 600
+# Served on the Home Assistant origin: only plain raster images, never SVG or
+# HTML (script there would run with the user's HA session).
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
 
 def avatar_path(entry_id: str, user_sub: str) -> str:
@@ -70,13 +74,14 @@ class TrailsafeAvatarView(HomeAssistantView):
                 f"{coordinator.server_url}{avatar_url}",
                 headers={"Authorization": f"Bearer {entry.data[CONF_API_KEY]}"},
                 timeout=aiohttp.ClientTimeout(total=10),
+                allow_redirects=False,
             ) as resp:
-                if resp.status != 200:
-                    _LOGGER.debug("Avatar for %s: PaceGuard returned %s", user_sub, resp.status)
+                ctype = resp.headers.get("Content-Type", "image/png").split(";")[0].strip().lower()
+                if resp.status != 200 or ctype not in IMAGE_TYPES:
+                    _LOGGER.debug("Avatar for %s: PaceGuard returned %s %s", user_sub, resp.status, ctype)
                     return web.Response(status=HTTPStatus.NOT_FOUND)
-                body = await resp.read()
-                ctype = resp.headers.get("Content-Type", "image/png")
-        except (aiohttp.ClientError, TimeoutError) as err:
+                body = await read_capped(resp, MAX_AVATAR_BYTES)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             _LOGGER.debug("Avatar for %s: %s", user_sub, err)
             if cached:  # serve the stale copy rather than a broken image
                 return self._image(cached[1], cached[2])
@@ -89,6 +94,10 @@ class TrailsafeAvatarView(HomeAssistantView):
     def _image(body: bytes, ctype: str) -> web.Response:
         return web.Response(
             body=body,
-            content_type=ctype.split(";")[0],
-            headers={"Cache-Control": "private, max-age=300"},
+            content_type=ctype,
+            headers={
+                "Cache-Control": "private, max-age=300",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox",
+            },
         )

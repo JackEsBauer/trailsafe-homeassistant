@@ -151,7 +151,7 @@ Each entity exposes:
 
 When someone in your family says "I'll be there by …" in PaceGuard, every member gets two sensors:
 
-- **Arrival check**: `none`, `active` (on the way), `overdue_self` (late, PaceGuard is asking them) or `overdue_family` (late, the family was told). Attributes: `destination`, `due_at`, `alert_at`, `margin_min` and, for a place, `latitude`, `longitude` and `radius_m`.
+- **Arrival check**: `none`, `active` (on the way), `overdue_self` (late, PaceGuard is asking them) or `overdue_family` (late, the family was told). Attributes: `destination`, `due_at`, `alert_at`, `margin_min` and, for a place, `destination_latitude`, `destination_longitude` and `destination_radius_m` (named so Home Assistant doesn't take the destination for the member's position).
 - **Arrival due**: the time they said they'd be there. Dashboards show it as "in 42 minutes".
 
 On every change Home Assistant fires the event `trailsafe_arrival_check`, with `member_sub`, `name`, `state`, `previous_state`, `destination`, `due_at` and `alert_at`. Example:
@@ -283,6 +283,11 @@ automation:
 - **1.4.0**: arrival checks: an Arrival check and an Arrival due sensor per
   member, plus the `trailsafe_arrival_check` event for automations. Needs a
   server with arrival checks; older servers simply show none.
+  Security hardening:
+  - The server URL must be `https://`. Plain `http://` is allowed only to this machine or the local network.
+  - Server replies are size-capped and type-checked. A bad arrival-check feed never stops the trackers.
+  - Avatars are served only as PNG, JPEG, WebP or GIF, with `nosniff`.
+  - The manifest no longer lists `aiohttp`, which Home Assistant ships itself.
 - **1.3.0**: member avatars are back as entity pictures and map markers.
   Home Assistant fetches them from PaceGuard with the API key (it never
   reaches the browser) and serves them on a signed path behind its own auth.

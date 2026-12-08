@@ -8,3 +8,9 @@ ISSUE_PAID_PLAN = "paid_plan_required"
 # overdue_family), for automations.
 EVENT_ARRIVAL_CHECK = f"{DOMAIN}_arrival_check"
 ARRIVAL_STATES = ["none", "active", "overdue_self", "overdue_family"]
+
+# Caps on what a (possibly hostile) server can make us hold.
+MAX_JSON_BYTES = 5 * 1024 * 1024
+MAX_AVATAR_BYTES = 1024 * 1024
+MAX_ARRIVAL_CHECKS = 200
+MAX_TEXT = 255
